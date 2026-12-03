@@ -3,6 +3,10 @@ const dotenv = require('dotenv');
 
 dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
 
+function normalizeUrl(url, fallback) {
+  return (url || fallback).trim().replace(/\/+$/, '');
+}
+
 const smtpPort = Number(process.env.SMTP_PORT || process.env.EMAIL_PORT) || 587;
 const smtpSecure =
   process.env.SMTP_SECURE !== undefined
@@ -12,7 +16,7 @@ const smtpSecure =
 const env = {
   port: Number(process.env.PORT) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
-  clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  clientUrl: normalizeUrl(process.env.CLIENT_URL, 'http://localhost:5173'),
   mongoUri: process.env.MONGO_URI || '',
   jwtSecret: process.env.JWT_SECRET || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
@@ -28,6 +32,15 @@ const env = {
       process.env.SMTP_USER ||
       process.env.EMAIL_USER ||
       '',
+  },
+  brevo: {
+    apiKey: process.env.BREVO_API_KEY || '',
+    senderEmail:
+      process.env.BREVO_SENDER_EMAIL ||
+      process.env.SMTP_USER ||
+      process.env.EMAIL_USER ||
+      '',
+    senderName: process.env.BREVO_SENDER_NAME || 'KanbanFlow',
   },
 };
 

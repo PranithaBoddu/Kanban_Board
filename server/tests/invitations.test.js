@@ -9,7 +9,10 @@ process.env.JWT_SECRET = 'test-secret-key-at-least-32-characters-long';
 
 const app = require('../app');
 const { connectDB, disconnectDB } = require('../config/db');
-const { setMailTransporterForTests } = require('../services/emailService');
+const {
+  sendBoardInvitationEmail,
+  setMailTransporterForTests,
+} = require('../services/emailService');
 const User = require('../models/User');
 const Board = require('../models/Board');
 const Invitation = require('../models/Invitation');
@@ -208,5 +211,67 @@ describe('Email Invitations API', () => {
 
     const revokedPreview = await request(app).get(`/api/invitations/${secondToken}`);
     assert.equal(revokedPreview.statusCode, 410);
+  });
+
+  it('sends invitation email over HTTPS when Brevo API credentials are configured', async () => {
+    const originalFetch = global.fetch;
+    const prevKey = process.env.BREVO_API_KEY;
+    const prevSender = process.env.BREVO_SENDER_EMAIL;
+
+    const capturedCalls = [];
+    setMailTransporterForTests(null);
+    process.env.BREVO_API_KEY = 'test-brevo-key';
+    process.env.BREVO_SENDER_EMAIL = 'sender@example.com';
+
+    global.fetch = async (url, options) => {
+      capturedCalls.push({ url, options });
+      return { ok: true, status: 201 };
+    };
+
+    try {
+      await sendBoardInvitationEmail({
+        toEmail: 'collab@example.com',
+        boardTitle: 'Cloud Board',
+        inviterName: 'Pranitha',
+        inviteUrl: 'https://kanban.pages.dev/invite/abc',
+      });
+
+      assert.equal(capturedCalls.length, 1);
+      assert.equal(capturedCalls[0].url, 'https://api.brevo.com/v3/smtp/email');
+      assert.equal(capturedCalls[0].options.headers['api-key'], 'test-brevo-key');
+
+      const body = JSON.parse(capturedCalls[0].options.body);
+      assert.equal(body.sender.email, 'sender@example.com');
+      assert.equal(body.to[0].email, 'collab@example.com');
+      assert.match(body.htmlContent, /https:\/\/kanban\.pages\.dev\/invite\/abc/);
+
+      global.fetch = async () => ({ ok: false, status: 401 });
+      await assert.rejects(
+        () =>
+          sendBoardInvitationEmail({
+            toEmail: 'collab@example.com',
+            boardTitle: 'Cloud Board',
+            inviterName: 'Pranitha',
+            inviteUrl: 'https://kanban.pages.dev/invite/abc',
+          }),
+        /Brevo/
+      );
+    } finally {
+      global.fetch = originalFetch;
+      if (prevKey === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = prevKey;
+      if (prevSender === undefined) delete process.env.BREVO_SENDER_EMAIL;
+      else process.env.BREVO_SENDER_EMAIL = prevSender;
+
+      setMailTransporterForTests({
+        async sendMail(mailOptions) {
+          if (shouldFailMail) {
+            throw new Error('Simulated SMTP transport error');
+          }
+          sentEmails.push(mailOptions);
+          return { messageId: 'test-message-id' };
+        },
+      });
+    }
   });
 });

@@ -1,6 +1,8 @@
 import { getSocketId } from './socket';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000')
+  .trim()
+  .replace(/\/+$/, '');
 const TOKEN_STORAGE_KEY = 'kanban_token';
 
 export function getStoredToken() {
@@ -34,10 +36,17 @@ async function apiRequest(path, options = {}) {
     headers['x-socket-id'] = socketId;
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      'Unable to reach the server. If the free backend was sleeping, wait 30-60 seconds and try again.'
+    );
+  }
 
   const data = await response.json().catch(() => ({}));
 

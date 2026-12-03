@@ -2,6 +2,8 @@ const nodemailer = require('nodemailer');
 const env = require('../config/env');
 const { AppError } = require('../middleware/errorMiddleware');
 
+const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+
 let customTransportOverride = null;
 
 function escapeHtml(value) {
@@ -17,9 +19,25 @@ function getSmtpConfig() {
   return env.smtp;
 }
 
+function getBrevoConfig() {
+  return {
+    apiKey: process.env.BREVO_API_KEY || env.brevo.apiKey,
+    senderEmail:
+      process.env.BREVO_SENDER_EMAIL ||
+      env.brevo.senderEmail ||
+      env.smtp.user,
+    senderName: process.env.BREVO_SENDER_NAME || env.brevo.senderName || 'KanbanFlow',
+  };
+}
+
 function isSmtpConfigured() {
   const { host, user, pass } = getSmtpConfig();
   return Boolean(host && user && pass);
+}
+
+function isBrevoConfigured() {
+  const { apiKey, senderEmail } = getBrevoConfig();
+  return Boolean(apiKey && senderEmail);
 }
 
 /**
@@ -32,7 +50,7 @@ function createMailTransporter() {
 
   if (!isSmtpConfigured()) {
     throw new AppError(
-      'Email service is not configured. Please set SMTP environment variables.',
+      'Email service is not configured. Set Brevo API or SMTP environment variables.',
       503
     );
   }
@@ -59,8 +77,52 @@ async function verifySmtpConnection() {
   return true;
 }
 
+async function sendViaBrevo({ toEmail, subject, text, html }) {
+  const { apiKey, senderEmail, senderName } = getBrevoConfig();
+
+  if (!senderEmail) {
+    throw new AppError(
+      'BREVO_SENDER_EMAIL is required when using Brevo email delivery.',
+      503
+    );
+  }
+
+  let response;
+  try {
+    response = await fetch(BREVO_API_URL, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'api-key': apiKey,
+      },
+      body: JSON.stringify({
+        sender: { name: senderName, email: senderEmail },
+        to: [{ email: toEmail }],
+        subject,
+        htmlContent: html,
+        textContent: text,
+      }),
+    });
+  } catch {
+    throw new AppError(
+      'Unable to reach Brevo email API right now. Please try again shortly.',
+      502
+    );
+  }
+
+  if (!response.ok) {
+    throw new AppError(
+      'Unable to send invitation email via Brevo. Please verify your Brevo API key and verified sender email.',
+      502
+    );
+  }
+}
+
 /**
  * Sends a board invitation email with a 24-hour expiring join link.
+ * Uses Brevo HTTPS API when BREVO_API_KEY is set (for free hosts that block SMTP ports),
+ * or Nodemailer SMTP locally.
  */
 async function sendBoardInvitationEmail({
   toEmail,
@@ -68,9 +130,6 @@ async function sendBoardInvitationEmail({
   inviterName,
   inviteUrl,
 }) {
-  const transporter = createMailTransporter();
-  const { from } = getSmtpConfig();
-
   const safeTitle = escapeHtml(boardTitle);
   const safeInviter = escapeHtml(inviterName);
   const safeUrl = escapeHtml(inviteUrl);
@@ -115,6 +174,32 @@ async function sendBoardInvitationEmail({
     </div>
   `;
 
+  if (customTransportOverride) {
+    try {
+      await customTransportOverride.sendMail({
+        from: getSmtpConfig().from || getSmtpConfig().user || 'noreply@kanbanflow.local',
+        to: toEmail,
+        subject,
+        text,
+        html,
+      });
+      return;
+    } catch {
+      throw new AppError(
+        'Unable to send invitation email right now. Please verify email settings.',
+        502
+      );
+    }
+  }
+
+  if (getBrevoConfig().apiKey) {
+    await sendViaBrevo({ toEmail, subject, text, html });
+    return;
+  }
+
+  const transporter = createMailTransporter();
+  const { from } = getSmtpConfig();
+
   try {
     await transporter.sendMail({
       from: from || getSmtpConfig().user,
@@ -140,6 +225,7 @@ function setMailTransporterForTests(transporter) {
 
 module.exports = {
   isSmtpConfigured,
+  isBrevoConfigured,
   verifySmtpConnection,
   sendBoardInvitationEmail,
   setMailTransporterForTests,
