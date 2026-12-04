@@ -196,6 +196,14 @@ select:focus {
   font-size: 0.9rem;
 }
 
+.invite-success-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
 .invite-actions-stack {
   display: flex;
   flex-direction: column;

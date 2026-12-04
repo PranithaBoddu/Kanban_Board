@@ -42,6 +42,20 @@ const env = {
       '',
     senderName: process.env.BREVO_SENDER_NAME || 'KanbanFlow',
   },
+  mailjet: {
+    apiKey: process.env.MAILJET_API_KEY || '',
+    secretKey: process.env.MAILJET_SECRET_KEY || '',
+    senderEmail:
+      process.env.MAILJET_SENDER_EMAIL ||
+      process.env.BREVO_SENDER_EMAIL ||
+      process.env.SMTP_USER ||
+      process.env.EMAIL_USER ||
+      '',
+    senderName:
+      process.env.MAILJET_SENDER_NAME ||
+      process.env.BREVO_SENDER_NAME ||
+      'KanbanFlow',
+  },
 };
 
 /**

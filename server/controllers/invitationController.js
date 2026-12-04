@@ -87,6 +87,7 @@ async function createInvitation(req, res, next) {
   return res.status(201).json({
     status: 'ok',
     message: `Invitation email sent to ${email}`,
+    inviteUrl,
     invitation: formatInvitationSummary(invitation),
   });
 }

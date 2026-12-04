@@ -11,6 +11,8 @@ export default function BoardMembersModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [lastInviteUrl, setLastInviteUrl] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
   const [pendingInvitations, setPendingInvitations] = useState([]);
 
   const ownerId = board.ownerId?._id || board.ownerId;
@@ -44,17 +46,30 @@ export default function BoardMembersModal({
 
     setError('');
     setSuccessMessage('');
+    setLastInviteUrl('');
+    setCopiedLink(false);
     setSubmitting(true);
 
     try {
       const data = await invitationApi.send(board._id, email.trim());
       setPendingInvitations((prev) => [data.invitation, ...prev]);
       setSuccessMessage(data.message || `Invitation email sent to ${email.trim()}`);
+      setLastInviteUrl(data.inviteUrl || '');
       setEmail('');
     } catch (err) {
       setError(err.message);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleCopyInviteLink() {
+    if (!lastInviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(lastInviteUrl);
+      setCopiedLink(true);
+    } catch {
+      setError('Could not copy automatically. Please copy the link manually.');
     }
   }
 
@@ -80,7 +95,20 @@ export default function BoardMembersModal({
         </div>
 
         {error && <div className="alert-error">{error}</div>}
-        {successMessage && <div className="alert-success">{successMessage}</div>}
+        {successMessage && (
+          <div className="alert-success invite-success-banner">
+            <span>{successMessage}</span>
+            {lastInviteUrl && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleCopyInviteLink}
+              >
+                {copiedLink ? 'Copied!' : 'Copy Invite Link'}
+              </button>
+            )}
+          </div>
+        )}
 
         {isOwner && (
           <form onSubmit={handleInvite} className="invite-form">

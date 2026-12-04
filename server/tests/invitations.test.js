@@ -103,6 +103,7 @@ describe('Email Invitations API', () => {
     const rawToken = extractTokenFromMail(sentEmails[0]);
     assert.ok(rawToken);
     assert.equal(rawToken.length, 64);
+    assert.ok(inviteRes.body.inviteUrl.endsWith(`/invite/${rawToken}`));
 
     // Database stores SHA-256 hash rather than raw token
     const storedInvite = await Invitation.findById(inviteRes.body.invitation._id);
@@ -262,6 +263,76 @@ describe('Email Invitations API', () => {
       else process.env.BREVO_API_KEY = prevKey;
       if (prevSender === undefined) delete process.env.BREVO_SENDER_EMAIL;
       else process.env.BREVO_SENDER_EMAIL = prevSender;
+
+      setMailTransporterForTests({
+        async sendMail(mailOptions) {
+          if (shouldFailMail) {
+            throw new Error('Simulated SMTP transport error');
+          }
+          sentEmails.push(mailOptions);
+          return { messageId: 'test-message-id' };
+        },
+      });
+    }
+  });
+
+  it('sends unwrapped link via Mailjet API v3.1 with TrackClicks disabled', async () => {
+    const originalFetch = global.fetch;
+    const prevKey = process.env.MAILJET_API_KEY;
+    const prevSecret = process.env.MAILJET_SECRET_KEY;
+    const prevSender = process.env.MAILJET_SENDER_EMAIL;
+
+    const capturedCalls = [];
+    setMailTransporterForTests(null);
+    process.env.MAILJET_API_KEY = 'mj-public-key';
+    process.env.MAILJET_SECRET_KEY = 'mj-secret-key';
+    process.env.MAILJET_SENDER_EMAIL = 'sender@example.com';
+
+    global.fetch = async (url, options) => {
+      capturedCalls.push({ url, options });
+      return { ok: true, status: 200 };
+    };
+
+    try {
+      await sendBoardInvitationEmail({
+        toEmail: 'collab@example.com',
+        boardTitle: 'Live Board',
+        inviterName: 'Pranitha',
+        inviteUrl: 'https://kanban-board-6js.pages.dev/invite/xyz123',
+      });
+
+      assert.equal(capturedCalls.length, 1);
+      assert.equal(capturedCalls[0].url, 'https://api.mailjet.com/v3.1/send');
+      const expectedAuth = `Basic ${Buffer.from('mj-public-key:mj-secret-key').toString('base64')}`;
+      assert.equal(capturedCalls[0].options.headers.authorization, expectedAuth);
+
+      const body = JSON.parse(capturedCalls[0].options.body);
+      const message = body.Messages[0];
+      assert.equal(message.From.Email, 'sender@example.com');
+      assert.equal(message.To[0].Email, 'collab@example.com');
+      assert.equal(message.TrackClicks, 'disabled');
+      assert.equal(message.TrackOpens, 'disabled');
+      assert.match(message.HTMLPart, /https:\/\/kanban-board-6js\.pages\.dev\/invite\/xyz123/);
+
+      global.fetch = async () => ({ ok: false, status: 401 });
+      await assert.rejects(
+        () =>
+          sendBoardInvitationEmail({
+            toEmail: 'collab@example.com',
+            boardTitle: 'Live Board',
+            inviterName: 'Pranitha',
+            inviteUrl: 'https://kanban-board-6js.pages.dev/invite/xyz123',
+          }),
+        /Mailjet/
+      );
+    } finally {
+      global.fetch = originalFetch;
+      if (prevKey === undefined) delete process.env.MAILJET_API_KEY;
+      else process.env.MAILJET_API_KEY = prevKey;
+      if (prevSecret === undefined) delete process.env.MAILJET_SECRET_KEY;
+      else process.env.MAILJET_SECRET_KEY = prevSecret;
+      if (prevSender === undefined) delete process.env.MAILJET_SENDER_EMAIL;
+      else process.env.MAILJET_SENDER_EMAIL = prevSender;
 
       setMailTransporterForTests({
         async sendMail(mailOptions) {

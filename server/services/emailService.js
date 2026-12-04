@@ -3,6 +3,7 @@ const env = require('../config/env');
 const { AppError } = require('../middleware/errorMiddleware');
 
 const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+const MAILJET_API_URL = 'https://api.mailjet.com/v3.1/send';
 
 let customTransportOverride = null;
 
@@ -30,6 +31,22 @@ function getBrevoConfig() {
   };
 }
 
+function getMailjetConfig() {
+  return {
+    apiKey: process.env.MAILJET_API_KEY || env.mailjet.apiKey,
+    secretKey: process.env.MAILJET_SECRET_KEY || env.mailjet.secretKey,
+    senderEmail:
+      process.env.MAILJET_SENDER_EMAIL ||
+      env.mailjet.senderEmail ||
+      process.env.BREVO_SENDER_EMAIL ||
+      env.smtp.user,
+    senderName:
+      process.env.MAILJET_SENDER_NAME ||
+      env.mailjet.senderName ||
+      'KanbanFlow',
+  };
+}
+
 function isSmtpConfigured() {
   const { host, user, pass } = getSmtpConfig();
   return Boolean(host && user && pass);
@@ -38,6 +55,11 @@ function isSmtpConfigured() {
 function isBrevoConfigured() {
   const { apiKey, senderEmail } = getBrevoConfig();
   return Boolean(apiKey && senderEmail);
+}
+
+function isMailjetConfigured() {
+  const { apiKey, secretKey, senderEmail } = getMailjetConfig();
+  return Boolean(apiKey && secretKey && senderEmail);
 }
 
 /**
@@ -119,6 +141,55 @@ async function sendViaBrevo({ toEmail, subject, text, html }) {
   }
 }
 
+async function sendViaMailjet({ toEmail, subject, text, html }) {
+  const { apiKey, secretKey, senderEmail, senderName } = getMailjetConfig();
+
+  if (!senderEmail) {
+    throw new AppError(
+      'MAILJET_SENDER_EMAIL is required when using Mailjet email delivery.',
+      503
+    );
+  }
+
+  const credentials = Buffer.from(`${apiKey}:${secretKey}`).toString('base64');
+
+  let response;
+  try {
+    response = await fetch(MAILJET_API_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Basic ${credentials}`,
+      },
+      body: JSON.stringify({
+        Messages: [
+          {
+            From: { Email: senderEmail, Name: senderName },
+            To: [{ Email: toEmail }],
+            TrackClicks: 'disabled',
+            TrackOpens: 'disabled',
+            Subject: subject,
+            TextPart: text,
+            HTMLPart: html,
+          },
+        ],
+      }),
+    });
+  } catch {
+    throw new AppError(
+      'Unable to reach Mailjet email API right now. Please try again shortly.',
+      502
+    );
+  }
+
+  if (!response.ok) {
+    throw new AppError(
+      'Unable to send invitation email via Mailjet. Please verify your Mailjet keys and verified sender email.',
+      502
+    );
+  }
+}
+
 /**
  * Sends a board invitation email with a 24-hour expiring join link.
  * Uses Brevo HTTPS API when BREVO_API_KEY is set (for free hosts that block SMTP ports),
@@ -192,6 +263,12 @@ async function sendBoardInvitationEmail({
     }
   }
 
+  const mailjetConfig = getMailjetConfig();
+  if (mailjetConfig.apiKey && mailjetConfig.secretKey) {
+    await sendViaMailjet({ toEmail, subject, text, html });
+    return;
+  }
+
   if (getBrevoConfig().apiKey) {
     await sendViaBrevo({ toEmail, subject, text, html });
     return;
@@ -226,6 +303,7 @@ function setMailTransporterForTests(transporter) {
 module.exports = {
   isSmtpConfigured,
   isBrevoConfigured,
+  isMailjetConfigured,
   verifySmtpConnection,
   sendBoardInvitationEmail,
   setMailTransporterForTests,
